@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Post Scheduler</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Post Scheduler</h1>
+    <span id="dry-run" class="badge warn" hidden>Demo mode: nothing is really posted</span>
+  </header>
+  <div id="flash" class="flash" hidden></div>
+
+  <main class="layout">
+    <section class="card" aria-labelledby="compose-h">
+      <h2 id="compose-h">New post</h2>
+      <form id="compose" novalidate>
+        <fieldset class="platforms">
+          <legend>Post to</legend>
+          <div id="platform-picks" class="chips"></div>
+        </fieldset>
+
+        <label class="field">
+          <span>Photo or video</span>
+          <div id="drop" class="drop" tabindex="0">
+            <input id="media" name="media" type="file" accept="image/jpeg,image/png,video/mp4,video/quicktime,video/webm">
+            <div id="drop-empty">Drop a file here or <u>choose one</u><small>JPEG / PNG photo or MP4 / MOV video</small></div>
+            <div id="preview" hidden></div>
+          </div>
+        </label>
+
+        <label class="field" data-for="youtube">
+          <span>YouTube title</span>
+          <input name="title" maxlength="100" placeholder="Shown as the video's title">
+        </label>
+
+        <label class="field">
+          <span>Caption <small id="caption-count"></small></span>
+          <textarea name="caption" rows="5" placeholder="What do you want to say? #hashtags work too"></textarea>
+        </label>
+
+        <label class="field" data-for="facebook">
+          <span>Link <small>(Facebook, optional)</small></span>
+          <input name="link" type="url" placeholder="https://…">
+        </label>
+
+        <div class="row">
+          <label class="field" data-for="youtube">
+            <span>YouTube visibility</span>
+            <select name="youtubePrivacy">
+              <option value="public">Public</option>
+              <option value="unlisted">Unlisted</option>
+              <option value="private">Private</option>
+            </select>
+          </label>
+          <label class="field" data-for="tiktok">
+            <span>TikTok visibility</span>
+            <select name="tiktokPrivacy">
+              <option value="PUBLIC_TO_EVERYONE">Everyone</option>
+              <option value="MUTUAL_FOLLOW_FRIENDS">Friends</option>
+              <option value="FOLLOWER_OF_CREATOR">Followers</option>
+              <option value="SELF_ONLY">Only me</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>When</span>
+          <input name="when" type="datetime-local" required>
+        </label>
+
+        <p id="problems" class="problems" role="alert" hidden></p>
+        <div class="actions">
+          <button type="submit" class="primary" data-mode="schedule">Schedule</button>
+          <button type="submit" data-mode="now">Post now</button>
+        </div>
+      </form>
+    </section>
+
+    <div class="side">
+      <section class="card" aria-labelledby="accounts-h">
+        <h2 id="accounts-h">Accounts</h2>
+        <ul id="accounts" class="accounts"></ul>
+      </section>
+
+      <section class="card" aria-labelledby="queue-h">
+        <div class="queue-head">
+          <h2 id="queue-h">Posts</h2>
+          <div class="tabs" role="tablist">
+            <button role="tab" data-tab="upcoming" aria-selected="true">Upcoming</button>
+            <button role="tab" data-tab="done">Published</button>
+            <button role="tab" data-tab="problems">Problems</button>
+          </div>
+        </div>
+        <ul id="queue" class="queue"></ul>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="edit-dialog">
+    <form method="dialog" id="edit-form">
+      <h2>Edit post</h2>
+      <label class="field"><span>YouTube title</span><input name="title" maxlength="100"></label>
+      <label class="field"><span>Caption</span><textarea name="caption" rows="5"></textarea></label>
+      <label class="field"><span>When</span><input name="when" type="datetime-local" required></label>
+      <p class="problems" role="alert" hidden></p>
+      <div class="actions">
+        <button value="save" class="primary">Save</button>
+        <button value="cancel" formnovalidate>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
