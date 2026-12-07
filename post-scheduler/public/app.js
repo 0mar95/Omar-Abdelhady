@@ -34,7 +34,7 @@ function flash(msg, bad = false) {
 const toLocalInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const fromLocalInput = (v) => new Date(v);
 const fmtWhen = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const fmtSize = (b) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${(b / 1e6).toFixed(1)} MB`);
+const fmtSize = (b) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 
 // ---------------------------------------------------------------- Accounts
 function renderAccounts() {
@@ -45,6 +45,7 @@ function renderAccounts() {
     let extra = '';
     if (a) {
       detail = esc(a.name);
+      if (a.needsReconnect) detail = `<span class="alert">Login expired: reconnect to keep posting.</span> ${detail}`;
       if (p.id === 'meta') {
         const page = a.pages.find((x) => x.id === a.pageId);
         detail += page?.instagram ? ` · Instagram @${esc(page.instagram)}` : ' · <em>no Instagram linked to this Page</em>';
@@ -54,7 +55,7 @@ function renderAccounts() {
       }
     }
     const button = a
-      ? `<button class="small" data-disconnect="${p.id}">Disconnect</button>`
+      ? `${a.needsReconnect ? `<a class="button small primary" href="/oauth/${p.id}/start">Reconnect</a>` : ''}<button class="small" data-disconnect="${p.id}">Disconnect</button>`
       : (p.configured ? `<a class="button small primary" href="/oauth/${p.id}/start">Connect</a>` : '<button class="small" disabled>Connect</button>');
     return `<li><div class="who"><strong>${names[p.id]}</strong><span>${detail}</span></div>${extra}${button}</li>`;
   }).join('');
@@ -86,6 +87,43 @@ function renderPlatformPicks() {
   updateComposer();
 }
 
+const PRIVACY_LABEL = {
+  PUBLIC_TO_EVERYONE: 'Everyone',
+  MUTUAL_FOLLOW_FRIENDS: 'Friends (followers you follow back)',
+  FOLLOWER_OF_CREATOR: 'Followers',
+  SELF_ONLY: 'Only me',
+};
+let creator = null; // TikTok's current rules for the connected account
+let creatorLoading = false;
+let mediaDuration = null;
+
+async function loadCreator() {
+  if (creator || creatorLoading) return;
+  creatorLoading = true;
+  try {
+    creator = await api('/api/tiktok/creator');
+    $('#tiktok-who').textContent = `Posting to TikTok as ${creator.nickname}${creator.username ? ` (@${creator.username})` : ''}.`;
+    const select = form.tiktokPrivacy;
+    select.innerHTML = '<option value="">Choose…</option>' + creator.privacyOptions
+      .map((o) => `<option value="${esc(o)}">${esc(PRIVACY_LABEL[o] || o)}</option>`).join('');
+    for (const [name, disabled, what] of [
+      ['tiktokAllowComments', creator.commentDisabled, 'comments'],
+      ['tiktokAllowDuet', creator.duetDisabled, 'Duets'],
+      ['tiktokAllowStitch', creator.stitchDisabled, 'Stitches'],
+    ]) {
+      const box = form[name];
+      box.disabled = disabled;
+      if (disabled) { box.checked = false; box.parentElement.title = `You turned off ${what} in your TikTok settings`; }
+    }
+  } catch (err) {
+    $('#tiktok-who').textContent = err.message;
+    $('#tiktok-who').classList.add('warn-text');
+  } finally {
+    creatorLoading = false;
+    updateComposer();
+  }
+}
+
 const selected = () => [...form.querySelectorAll('[name=platform]:checked')].map((i) => i.value);
 const mediaKind = () => (mediaFile ? (mediaFile.type.startsWith('video/') ? 'video' : 'image') : null);
 
@@ -103,13 +141,41 @@ function problems() {
     if (caption.length > p.captionLimit) out.push(`Caption is too long for ${p.name} (max ${p.captionLimit}).`);
   }
   if (plats.includes('youtube') && !form.title.value.trim()) out.push('Add a YouTube title.');
-  if (plats.includes('instagram') && kind === 'image' && mediaFile.type !== 'image/jpeg') out.push('Instagram only accepts JPEG photos.');
+  if (plats.includes('youtube') && form.thumbnail.files[0]?.size > 2 * 1024 * 1024) out.push('The YouTube thumbnail must be 2 MB or smaller.');
+  if (plats.includes('tiktok') && !tiktokDraft()) {
+    if (!form.tiktokPrivacy.value) out.push('Choose who can see the TikTok post.');
+    if (form.tiktokDisclose.checked && !form.tiktokBrandOrganic.checked && !form.tiktokBrandedContent.checked) {
+      out.push('Choose "Your brand", "Branded content" or both, or untick the promotion box.');
+    }
+    if (form.tiktokBrandedContent.checked && form.tiktokPrivacy.value === 'SELF_ONLY') out.push('Branded content can\'t be private on TikTok.');
+  }
+  if (plats.includes('tiktok') && creator?.maxDurationSec && mediaDuration > creator.maxDurationSec) {
+    out.push(`This video is too long for your TikTok account (max ${Math.floor(creator.maxDurationSec / 60)} min).`);
+  }
   return out;
 }
+
+const tiktokDraft = () => form.tiktokMode.value === 'draft';
 
 function updateComposer() {
   const plats = selected();
   for (const el of form.querySelectorAll('[data-for]')) el.hidden = !plats.includes(el.dataset.for);
+  if (plats.includes('tiktok')) loadCreator();
+  $('#tiktok-direct').hidden = tiktokDraft();
+  $('#tiktok-disclose').hidden = !form.tiktokDisclose.checked;
+  if (!form.tiktokDisclose.checked) { form.tiktokBrandOrganic.checked = false; form.tiktokBrandedContent.checked = false; }
+  const branded = form.tiktokBrandedContent.checked;
+  const onlyMe = form.tiktokPrivacy.querySelector('option[value=SELF_ONLY]');
+  if (onlyMe) {
+    onlyMe.disabled = branded;
+    onlyMe.textContent = branded ? 'Only me (not allowed for branded content)' : PRIVACY_LABEL.SELF_ONLY;
+    if (branded && form.tiktokPrivacy.value === 'SELF_ONLY') form.tiktokPrivacy.value = '';
+  }
+  const policy = '<a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noopener">Branded Content Policy</a> and ';
+  $('#tiktok-consent').innerHTML = `By posting, you agree to TikTok's ${branded ? policy : ''}<a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>.`;
+  if (form.tiktokDisclose.checked && (branded || form.tiktokBrandOrganic.checked)) {
+    $('#tiktok-consent').insertAdjacentHTML('afterbegin', `Your video will be labelled "${branded ? 'Paid partnership' : 'Promotional content'}". `);
+  }
   const limits = plats.map((id) => status.platforms.find((p) => p.id === id).captionLimit);
   const limit = limits.length ? Math.min(...limits) : null;
   const n = form.caption.value.length;
@@ -121,15 +187,18 @@ form.addEventListener('input', () => { updateComposer(); $('#problems').hidden =
 
 function setMedia(file) {
   mediaFile = file || null;
+  mediaDuration = null;
   const preview = $('#preview');
   $('#drop-empty').hidden = Boolean(file);
   preview.hidden = !file;
   $('#media').hidden = Boolean(file);
   if (!file) { preview.innerHTML = ''; $('#media').value = ''; return; }
   const url = URL.createObjectURL(file);
-  const thumb = file.type.startsWith('video/') ? `<video src="${url}" muted></video>` : `<img src="${url}" alt="">`;
+  const thumb = file.type.startsWith('video/') ? `<video src="${url}" muted preload="metadata"></video>` : `<img src="${url}" alt="">`;
   preview.innerHTML = `${thumb}<div><strong>${esc(file.name)}</strong><br><small>${fmtSize(file.size)}</small></div><button type="button" class="small" id="remove-media">Remove</button>`;
   $('#remove-media').onclick = () => setMedia(null);
+  const v = preview.querySelector('video');
+  if (v) v.onloadedmetadata = () => { mediaDuration = v.duration; updateComposer(); };
   updateComposer();
 }
 $('#media').addEventListener('change', (e) => setMedia(e.target.files[0]));
@@ -153,15 +222,33 @@ form.addEventListener('submit', async (e) => {
   fd.append('title', form.title.value);
   fd.append('link', form.link.value);
   fd.append('scheduledAt', when.toISOString());
-  fd.append('options', JSON.stringify({ youtubePrivacy: form.youtubePrivacy.value, tiktokPrivacy: form.tiktokPrivacy.value }));
+  const draft = tiktokDraft();
+  fd.append('options', JSON.stringify({
+    youtubePrivacy: form.youtubePrivacy.value,
+    youtubeMadeForKids: form.youtubeMadeForKids.value === 'yes',
+    youtubeTags: form.youtubeTags.value,
+    youtubeNotifySubscribers: form.youtubeNotifySubscribers.checked,
+    tiktokDraft: draft,
+    ...(draft ? {} : {
+      tiktokPrivacy: form.tiktokPrivacy.value,
+      tiktokAllowComments: form.tiktokAllowComments.checked,
+      tiktokAllowDuet: form.tiktokAllowDuet.checked,
+      tiktokAllowStitch: form.tiktokAllowStitch.checked,
+      tiktokAiGenerated: form.tiktokAiGenerated.checked,
+      tiktokBrandOrganic: form.tiktokBrandOrganic.checked,
+      tiktokBrandedContent: form.tiktokBrandedContent.checked,
+    }),
+    instagramStory: form.instagramStory.checked,
+  }));
   if (mediaFile) fd.append('media', mediaFile);
+  if (selected().includes('youtube') && form.thumbnail.files[0]) fd.append('thumbnail', form.thumbnail.files[0]);
 
   const buttons = form.querySelectorAll('button');
   buttons.forEach((b) => { b.disabled = true; });
   try {
     await api('/api/posts', { method: 'POST', body: fd });
     flash(now ? 'Publishing now…' : `Scheduled for ${fmtWhen(when.toISOString())}.`);
-    form.caption.value = ''; form.title.value = ''; form.link.value = '';
+    form.caption.value = ''; form.title.value = ''; form.link.value = ''; form.youtubeTags.value = ''; form.thumbnail.value = '';
     setMedia(null);
     resetWhen();
     tab = 'upcoming';

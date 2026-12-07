@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { ApiError } from './http.js';
+import { explain } from './errors.js';
 import { data, save, getAccount, setAccount } from './store.js';
 import { platforms } from './platforms/index.js';
 
@@ -66,6 +67,11 @@ async function publishTarget(post, platformId, target) {
     });
     console.log(`[publish] ${platform.name}: post ${post.id} published`);
   } catch (err) {
+    explain(platform.provider, err);
+    if (err.reconnect) {
+      const account = getAccount(platform.provider);
+      if (account && !account.needsReconnect) await setAccount(platform.provider, { ...account, needsReconnect: true });
+    }
     const retry = err.retryable !== false && target.attempts < config.maxAttempts;
     Object.assign(target, {
       status: retry ? 'retrying' : 'failed',

@@ -1,5 +1,5 @@
 import { provider as youtube, publishYouTube } from './youtube.js';
-import { provider as tiktok, publishTikTok } from './tiktok.js';
+import { provider as tiktok, publishTikTok, tiktokProblem } from './tiktok.js';
 import { provider as meta, publishFacebook, publishInstagram } from './meta.js';
 
 /** Login providers (what you "connect"). */
@@ -35,5 +35,6 @@ export function problemFor(platformId, post) {
   if (p.needs === 'anything' && !kind && !post.caption?.trim() && !post.link) return `${p.name} needs text, a link, a photo or a video`;
   if ((post.caption || '').length > p.captionLimit) return `Caption is too long for ${p.name} (max ${p.captionLimit} characters)`;
   if (platformId === 'youtube' && !post.title?.trim()) return 'YouTube needs a title';
+  if (platformId === 'tiktok') return tiktokProblem(post.options);
   return null;
 }

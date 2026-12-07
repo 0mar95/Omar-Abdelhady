@@ -1,12 +1,28 @@
 export class ApiError extends Error {
-  constructor(message, { status, body, retryable } = {}) {
+  constructor(message, { status, body, retryable, codes } = {}) {
     super(message);
     this.status = status;
     this.body = body;
+    // Machine-readable error codes the platform sent, used to explain the error.
+    this.codes = codes ?? codesFrom(body);
     // Network trouble, rate limits and server errors are worth another try;
     // a rejected request (bad token, bad media) will fail the same way again.
     this.retryable = retryable ?? (status === undefined || status === 429 || status >= 500);
   }
+}
+
+/** Every error code a platform put in its response, whatever its shape. */
+export function codesFrom(body) {
+  if (!body || typeof body !== 'object') return [];
+  const out = [];
+  const e = body.error;
+  if (typeof e === 'string') out.push(e); // OAuth: { error: 'invalid_grant' }
+  if (e && typeof e === 'object') {
+    out.push(e.code, e.error_subcode, e.status); // Meta, TikTok, Google
+    for (const x of e.errors || []) out.push(x.reason); // YouTube: errors[].reason
+  }
+  if (body.fail_reason) out.push(body.fail_reason); // TikTok publish status
+  return out.filter((c) => c !== undefined && c !== null && c !== '').map(String);
 }
 
 function messageFrom(body, status) {

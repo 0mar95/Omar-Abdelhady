@@ -36,8 +36,7 @@ export const provider = {
     // Swap for a long-lived user token: Page tokens derived from it never expire.
     const { body: long } = await request(graph(`/oauth/access_token?${new URLSearchParams({ ...base, grant_type: 'fb_exchange_token', fb_exchange_token: short.access_token })}`));
     const { body: me } = await request(graph('/me?fields=name'), { token: long.access_token });
-    const { body: acc } = await request(graph('/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}&limit=100'), { token: long.access_token });
-    const pages = (acc.data || []).map((p) => ({
+    const pages = (await allPages(long.access_token)).map((p) => ({
       id: p.id,
       name: p.name,
       accessToken: p.access_token,
@@ -50,6 +49,18 @@ export const provider = {
     return { name: me.name, pages, pageId: preferred.id };
   },
 };
+
+/** Every Page the person manages, following Facebook's pagination. */
+async function allPages(token) {
+  const pages = [];
+  let url = graph('/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}&limit=100');
+  for (let i = 0; url && i < 50; i++) {
+    const { body } = await request(url, { token });
+    pages.push(...(body.data || []));
+    url = body.paging?.next || null;
+  }
+  return pages;
+}
 
 export function selectedPage(account) {
   const page = account?.pages?.find((p) => p.id === account.pageId);
@@ -85,30 +96,60 @@ export async function publishFacebook(post, account) {
   return { remoteId: body.id, url: `https://www.facebook.com/${page.id}/videos/${body.id}` };
 }
 
+/** Instagram caps API posts per account per 24 hours; check before uploading. */
+async function checkPublishingLimit(ig, token) {
+  let body;
+  try {
+    ({ body } = await request(graph(`/${ig}/content_publishing_limit?fields=quota_usage,config`), { token }));
+  } catch {
+    return; // only a courtesy check: publishing will report the limit too
+  }
+  const usage = body.data?.[0];
+  const total = usage?.config?.quota_total;
+  if (total && usage.quota_usage >= total) {
+    throw new ApiError(`This Instagram account already made ${usage.quota_usage} API posts in the last 24 hours (the limit is ${total}). Try again later.`, { retryable: false });
+  }
+}
+
 export async function publishInstagram(post, account) {
   const page = selectedPage(account);
   if (!page.instagram) throw new ApiError(`The Page "${page.name}" has no Instagram professional account linked to it.`, { retryable: false });
   const ig = page.instagram.id;
   const token = page.accessToken;
   const { media } = post;
+  const story = Boolean(post.options?.instagramStory);
   let containerId;
+
+  await checkPublishingLimit(ig, token);
 
   if (media.kind === 'image') {
     // Instagram fetches photos itself, so this app must be reachable from the internet.
     if (!/^https:\/\//.test(config.baseUrl) || /localhost|127\.0\.0\.1/.test(config.baseUrl)) {
       throw new ApiError('Instagram photo posts need BASE_URL to be a public https address (see README). Video Reels work without it.', { retryable: false });
     }
-    if (media.mimeType !== 'image/jpeg') throw new ApiError('Instagram only accepts JPEG photos.', { retryable: false });
+    // Use the copy fitted to Instagram's shape and format, if one was made.
+    const file = media.instagramFile ? { ...media, file: media.instagramFile, mimeType: 'image/jpeg' } : media;
+    if (file.mimeType !== 'image/jpeg') throw new ApiError('Instagram only accepts JPEG photos.', { retryable: false });
     const { body } = await request(graph(`/${ig}/media`), {
       method: 'POST',
-      form: { image_url: mediaUrl(media), caption: post.caption, access_token: token },
+      form: {
+        image_url: mediaUrl(file),
+        ...(story ? { media_type: 'STORIES' } : { caption: post.caption }),
+        access_token: token,
+      },
     });
     containerId = body.id;
   } else {
-    // Reels: upload the bytes straight to Meta, no public URL needed.
+    // Reels and video Stories: upload the bytes straight to Meta, no public URL needed.
     const { body } = await request(graph(`/${ig}/media`), {
       method: 'POST',
-      form: { media_type: 'REELS', upload_type: 'resumable', caption: post.caption, share_to_feed: 'true', access_token: token },
+      form: {
+        upload_type: 'resumable',
+        ...(story
+          ? { media_type: 'STORIES' }
+          : { media_type: 'REELS', caption: post.caption, share_to_feed: 'true' }),
+        access_token: token,
+      },
     });
     containerId = body.id;
     const uploadUri = body.uri || `https://rupload.facebook.com/ig-api-upload/${config.meta.graphVersion}/${containerId}`;
@@ -124,7 +165,9 @@ export async function publishInstagram(post, account) {
     const { body } = await request(graph(`/${containerId}?fields=status_code,status`), { token });
     if (body.status_code === 'FINISHED') break;
     if (body.status_code === 'ERROR' || body.status_code === 'EXPIRED') {
-      throw new ApiError(`Instagram could not process the media: ${body.status || body.status_code}`, { retryable: false });
+      // "status" reads like "Error: ... 2207026": keep the code so it can be explained.
+      const code = String(body.status || '').match(/\b(2207\d{3})\b/)?.[1];
+      throw new ApiError(`Instagram could not process the media: ${body.status || body.status_code}`, { retryable: false, codes: code ? [code] : [] });
     }
     if (i >= 60) throw new ApiError('Instagram took too long to process the media.');
     await timing.sleep(5000);
@@ -138,5 +181,5 @@ export async function publishInstagram(post, account) {
   try {
     ({ body: { permalink: url } } = await request(graph(`/${published.id}?fields=permalink`), { token }));
   } catch { /* the link is a nicety */ }
-  return { remoteId: published.id, url };
+  return { remoteId: published.id, url, note: story ? 'Posted as a Story (visible for 24 hours)' : undefined };
 }

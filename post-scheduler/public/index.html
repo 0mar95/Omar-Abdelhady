@@ -46,25 +46,72 @@
           <input name="link" type="url" placeholder="https://…">
         </label>
 
-        <div class="row">
-          <label class="field" data-for="youtube">
-            <span>YouTube visibility</span>
-            <select name="youtubePrivacy">
-              <option value="public">Public</option>
-              <option value="unlisted">Unlisted</option>
-              <option value="private">Private</option>
-            </select>
+        <details class="group" data-for="youtube" open>
+          <summary>YouTube settings</summary>
+          <div class="row">
+            <label class="field">
+              <span>Visibility</span>
+              <select name="youtubePrivacy">
+                <option value="public">Public</option>
+                <option value="unlisted">Unlisted</option>
+                <option value="private">Private</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Made for kids?</span>
+              <select name="youtubeMadeForKids">
+                <option value="no">No, it's not made for kids</option>
+                <option value="yes">Yes, it's made for kids</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Tags <small>(separate with commas)</small></span>
+            <input name="youtubeTags" placeholder="cooking, easy recipes, dinner">
           </label>
-          <label class="field" data-for="tiktok">
-            <span>TikTok visibility</span>
-            <select name="tiktokPrivacy">
-              <option value="PUBLIC_TO_EVERYONE">Everyone</option>
-              <option value="MUTUAL_FOLLOW_FRIENDS">Friends</option>
-              <option value="FOLLOWER_OF_CREATOR">Followers</option>
-              <option value="SELF_ONLY">Only me</option>
-            </select>
+          <label class="field">
+            <span>Custom thumbnail <small>(optional, JPEG or PNG up to 2 MB, best at 1280×720)</small></span>
+            <input name="thumbnail" type="file" accept="image/jpeg,image/png">
           </label>
-        </div>
+          <label class="check"><input type="checkbox" name="youtubeNotifySubscribers" checked> Notify subscribers</label>
+        </details>
+
+        <details class="group" data-for="tiktok" open>
+          <summary>TikTok settings</summary>
+          <p class="muted" id="tiktok-who">Loading your TikTok settings…</p>
+          <div class="field">
+            <span>How to post</span>
+            <label class="check"><input type="radio" name="tiktokMode" value="direct" checked> Post it directly</label>
+            <label class="check"><input type="radio" name="tiktokMode" value="draft"> Send to my TikTok inbox as a draft (I'll finish it in the app)</label>
+          </div>
+          <div id="tiktok-direct">
+            <label class="field">
+              <span>Who can see this video</span>
+              <select name="tiktokPrivacy" required><option value="">Choose…</option></select>
+            </label>
+            <div class="field">
+              <span>Allow viewers to</span>
+              <div class="checks">
+                <label class="check"><input type="checkbox" name="tiktokAllowComments" checked> Comment</label>
+                <label class="check"><input type="checkbox" name="tiktokAllowDuet" checked> Duet</label>
+                <label class="check"><input type="checkbox" name="tiktokAllowStitch" checked> Stitch</label>
+              </div>
+            </div>
+            <label class="check"><input type="checkbox" name="tiktokAiGenerated"> This video was made with AI</label>
+            <label class="check"><input type="checkbox" name="tiktokDisclose"> This video promotes a brand, product or service</label>
+            <div id="tiktok-disclose" class="indent" hidden>
+              <label class="check"><input type="checkbox" name="tiktokBrandOrganic"> Your brand <small>(you're promoting yourself or your own business)</small></label>
+              <label class="check"><input type="checkbox" name="tiktokBrandedContent"> Branded content <small>(a paid partnership with another brand)</small></label>
+            </div>
+            <p class="muted small" id="tiktok-consent">By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>.</p>
+          </div>
+        </details>
+
+        <details class="group" data-for="instagram" open>
+          <summary>Instagram settings</summary>
+          <label class="check"><input type="checkbox" name="instagramStory"> Post as a Story instead (disappears after 24 hours, no caption)</label>
+          <p class="muted small">Photos of any shape are fitted to Instagram's allowed sizes automatically, without cropping.</p>
+        </details>
 
         <label class="field">
           <span>When</span>

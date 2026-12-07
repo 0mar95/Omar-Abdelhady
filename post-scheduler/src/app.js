@@ -7,6 +7,8 @@ import { config } from './config.js';
 import { data, save, getAccount, setAccount } from './store.js';
 import { providers, platforms, problemFor } from './platforms/index.js';
 import { tick } from './scheduler.js';
+import { fitForInstagram } from './imageFit.js';
+import { creatorInfo } from './platforms/tiktok.js';
 
 const MEDIA_TYPES = {
   'image/jpeg': 'image', 'image/png': 'image',
@@ -18,6 +20,11 @@ const demoAccounts = {
   youtube: () => ({ name: 'Demo channel' }),
   tiktok: () => ({ name: 'Demo TikTok' }),
   meta: () => ({ name: 'Demo user', pageId: 'demo', pages: [{ id: 'demo', name: 'Demo Page', instagram: { id: 'demo-ig', username: 'demo' } }] }),
+};
+
+const demoCreator = {
+  nickname: 'Demo TikTok', username: 'demo', privacyOptions: ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY'],
+  commentDisabled: false, duetDisabled: false, stitchDisabled: true, maxDurationSec: 600,
 };
 
 class HttpError extends Error {
@@ -38,7 +45,7 @@ function passwordGate(req, res, next) {
 function publicAccount(id) {
   const a = getAccount(id);
   if (!a) return null;
-  const out = { name: a.name };
+  const out = { name: a.name, needsReconnect: Boolean(a.needsReconnect) };
   if (id === 'meta') {
     out.pageId = a.pageId;
     out.pages = (a.pages || []).map((p) => ({ id: p.id, name: p.name, instagram: p.instagram?.username || null }));
@@ -73,7 +80,7 @@ function parsePostFields(body, existing = {}) {
   };
 }
 
-function validate(fields, media) {
+function validate(fields, media, thumbnail) {
   if (!fields.targetIds.length) throw new HttpError(400, 'Choose at least one platform.');
   if (fields.link && !/^https?:\/\//i.test(fields.link)) throw new HttpError(400, 'Links must start with http:// or https://');
   const problems = [];
@@ -83,14 +90,25 @@ function validate(fields, media) {
     const p = problemFor(id, { ...fields, media });
     if (p) problems.push(p);
   }
+  if (thumbnail && !fields.targetIds.includes('youtube')) problems.push('A thumbnail is only used for YouTube');
+  if (thumbnail && thumbnail.size > 2 * 1024 * 1024) problems.push('YouTube thumbnails must be 2 MB or smaller');
   if (problems.length) throw new HttpError(400, problems.join('. ') + '.');
 }
 
-function removeMediaFile(media) {
-  if (!media) return;
-  const stillUsed = data().posts.some((p) => p.media?.file === media.file);
-  if (!stillUsed) fs.rm(path.join(config.uploadsDir, media.file), { force: true }, () => {});
+/** Delete a post's files from disk unless another post still uses them. */
+function removeFiles(post) {
+  const files = [post.media?.file, post.media?.instagramFile, post.thumbnail?.file].filter(Boolean);
+  const used = new Set(data().posts.flatMap((p) => [p.media?.file, p.media?.instagramFile, p.thumbnail?.file]));
+  for (const f of files) if (!used.has(f)) fs.rm(path.join(config.uploadsDir, f), { force: true }, () => {});
 }
+
+const describeFile = (file) => file && {
+  file: file.filename,
+  originalName: file.originalname,
+  mimeType: file.mimetype,
+  size: file.size,
+  kind: MEDIA_TYPES[file.mimetype],
+};
 
 export function createApp() {
   const app = express();
@@ -102,10 +120,13 @@ export function createApp() {
       filename: (req, file, cb) => cb(null, crypto.randomBytes(16).toString('hex') + (EXT[file.mimetype] || '')),
     }),
     limits: { fileSize: 4 * 1024 ** 3 },
-    fileFilter: (req, file, cb) => (MEDIA_TYPES[file.mimetype]
-      ? cb(null, true)
-      : cb(new HttpError(400, 'Upload a JPEG/PNG photo or an MP4/MOV/WebM video.'))),
-  });
+    fileFilter: (req, file, cb) => {
+      if (file.fieldname === 'thumbnail') {
+        return MEDIA_TYPES[file.mimetype] === 'image' ? cb(null, true) : cb(new HttpError(400, 'The thumbnail must be a JPEG or PNG image.'));
+      }
+      return MEDIA_TYPES[file.mimetype] ? cb(null, true) : cb(new HttpError(400, 'Upload a JPEG/PNG photo or an MP4/MOV/WebM video.'));
+    },
+  }).fields([{ name: 'media', maxCount: 1 }, { name: 'thumbnail', maxCount: 1 }]);
 
   app.disable('x-powered-by');
   app.use(passwordGate);
@@ -164,6 +185,18 @@ export function createApp() {
     res.json({ ok: true });
   });
 
+  // TikTok requires apps to show the account's name and its current options.
+  app.get('/api/tiktok/creator', async (req, res) => {
+    if (config.dryRun && !providers.tiktok.configured()) return res.json(demoCreator);
+    const account = getAccount('tiktok');
+    if (!account) throw new HttpError(400, 'TikTok is not connected.');
+    try {
+      res.json(await creatorInfo(account, (a) => setAccount('tiktok', a)));
+    } catch (err) {
+      throw new HttpError(502, `Could not load your TikTok settings: ${err.message}`);
+    }
+  });
+
   app.post('/api/accounts/meta/page', async (req, res) => {
     const account = getAccount('meta');
     if (!account?.pages?.some((p) => p.id === req.body.pageId)) throw new HttpError(400, 'Unknown Page');
@@ -175,27 +208,41 @@ export function createApp() {
   // --- Posts ---------------------------------------------------------------
   app.get('/api/posts', (req, res) => {
     const posts = [...data().posts].sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
-    res.json(posts.map((p) => ({ ...p, media: p.media && { ...p.media, url: `/media/${p.media.file}` } })));
+    res.json(posts.map((p) => ({
+      ...p,
+      media: p.media && { ...p.media, url: `/media/${p.media.file}` },
+      thumbnail: p.thumbnail && { ...p.thumbnail, url: `/media/${p.thumbnail.file}` },
+    })));
   });
 
-  app.post('/api/posts', upload.single('media'), async (req, res) => {
-    const file = req.file;
+  app.post('/api/posts', upload, async (req, res) => {
+    const file = req.files?.media?.[0];
+    const thumbFile = req.files?.thumbnail?.[0];
+    const written = [file?.path, thumbFile?.path].filter(Boolean);
     try {
       const fields = parsePostFields(req.body, { scheduledAt: new Date().toISOString() });
-      const media = file && {
-        file: file.filename,
-        originalName: file.originalname,
-        mimeType: file.mimetype,
-        size: file.size,
-        kind: MEDIA_TYPES[file.mimetype],
-      };
-      validate(fields, media);
+      const media = describeFile(file);
+      const thumbnail = describeFile(thumbFile);
+      validate(fields, media, thumbnail);
+      if (media?.kind === 'image' && fields.targetIds.includes('instagram')) {
+        const igFile = `${path.parse(media.file).name}-ig.jpg`;
+        const igPath = path.join(config.uploadsDir, igFile);
+        try {
+          if (await fitForInstagram(file.path, igPath)) {
+            media.instagramFile = igFile;
+            written.push(igPath);
+          }
+        } catch {
+          throw new HttpError(400, 'Could not read that photo. Try saving it again as a JPEG.');
+        }
+      }
       const { targetIds, ...rest } = fields;
       const post = {
         id: crypto.randomUUID(),
         createdAt: new Date().toISOString(),
         ...rest,
         media: media || null,
+        thumbnail: thumbnail || null,
         targets: Object.fromEntries(targetIds.map((id) => [id, { status: 'pending', attempts: 0 }])),
       };
       data().posts.push(post);
@@ -203,7 +250,7 @@ export function createApp() {
       if (Date.parse(post.scheduledAt) <= Date.now()) tick().catch(() => {});
       res.status(201).json(post);
     } catch (err) {
-      if (file) fs.rm(file.path, { force: true }, () => {});
+      for (const f of written) fs.rm(f, { force: true }, () => {});
       throw err;
     }
   });
@@ -255,7 +302,7 @@ export function createApp() {
     }
     data().posts = data().posts.filter((p) => p !== post);
     await save();
-    removeMediaFile(post.media);
+    removeFiles(post);
     res.json({ ok: true });
   });
 
