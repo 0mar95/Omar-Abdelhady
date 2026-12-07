@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Post Scheduler</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Post Scheduler</h1>
+    <span id="dry-run" class="badge warn" hidden>Demo mode: nothing is really posted</span>
+  </header>
+  <div id="flash" class="flash" hidden></div>
+
+  <main class="layout">
+    <section class="card" aria-labelledby="compose-h">
+      <h2 id="compose-h">New post</h2>
+      <form id="compose" novalidate>
+        <fieldset class="platforms">
+          <legend>Post to</legend>
+          <div id="platform-picks" class="chips"></div>
+        </fieldset>
+
+        <label class="field">
+          <span>Photo or video</span>
+          <div id="drop" class="drop" tabindex="0">
+            <input id="media" name="media" type="file" accept="image/jpeg,image/png,video/mp4,video/quicktime,video/webm">
+            <div id="drop-empty">Drop a file here or <u>choose one</u><small>JPEG / PNG photo or MP4 / MOV video</small></div>
+            <div id="preview" hidden></div>
+          </div>
+        </label>
+
+        <label class="field" data-for="youtube">
+          <span>YouTube title</span>
+          <input name="title" maxlength="100" placeholder="Shown as the video's title">
+        </label>
+
+        <label class="field">
+          <span>Caption <small id="caption-count"></small></span>
+          <textarea name="caption" rows="5" placeholder="What do you want to say? #hashtags work too"></textarea>
+        </label>
+
+        <label class="field" data-for="facebook">
+          <span>Link <small>(Facebook, optional)</small></span>
+          <input name="link" type="url" placeholder="https://…">
+        </label>
+
+        <details class="group" data-for="youtube" open>
+          <summary>YouTube settings</summary>
+          <div class="row">
+            <label class="field">
+              <span>Visibility</span>
+              <select name="youtubePrivacy">
+                <option value="public">Public</option>
+                <option value="unlisted">Unlisted</option>
+                <option value="private">Private</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Made for kids?</span>
+              <select name="youtubeMadeForKids">
+                <option value="no">No, it's not made for kids</option>
+                <option value="yes">Yes, it's made for kids</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Tags <small>(separate with commas)</small></span>
+            <input name="youtubeTags" placeholder="cooking, easy recipes, dinner">
+          </label>
+          <label class="field">
+            <span>Custom thumbnail <small>(optional, JPEG or PNG up to 2 MB, best at 1280×720)</small></span>
+            <input name="thumbnail" type="file" accept="image/jpeg,image/png">
+          </label>
+          <label class="check"><input type="checkbox" name="youtubeNotifySubscribers" checked> Notify subscribers</label>
+        </details>
+
+        <details class="group" data-for="tiktok" open>
+          <summary>TikTok settings</summary>
+          <p class="muted" id="tiktok-who">Loading your TikTok settings…</p>
+          <div class="field">
+            <span>How to post</span>
+            <label class="check"><input type="radio" name="tiktokMode" value="direct" checked> Post it directly</label>
+            <label class="check"><input type="radio" name="tiktokMode" value="draft"> Send to my TikTok inbox as a draft (I'll finish it in the app)</label>
+          </div>
+          <div id="tiktok-direct">
+            <label class="field">
+              <span>Who can see this video</span>
+              <select name="tiktokPrivacy" required><option value="">Choose…</option></select>
+            </label>
+            <div class="field">
+              <span>Allow viewers to</span>
+              <div class="checks">
+                <label class="check"><input type="checkbox" name="tiktokAllowComments" checked> Comment</label>
+                <label class="check"><input type="checkbox" name="tiktokAllowDuet" checked> Duet</label>
+                <label class="check"><input type="checkbox" name="tiktokAllowStitch" checked> Stitch</label>
+              </div>
+            </div>
+            <label class="check"><input type="checkbox" name="tiktokAiGenerated"> This video was made with AI</label>
+            <label class="check"><input type="checkbox" name="tiktokDisclose"> This video promotes a brand, product or service</label>
+            <div id="tiktok-disclose" class="indent" hidden>
+              <label class="check"><input type="checkbox" name="tiktokBrandOrganic"> Your brand <small>(you're promoting yourself or your own business)</small></label>
+              <label class="check"><input type="checkbox" name="tiktokBrandedContent"> Branded content <small>(a paid partnership with another brand)</small></label>
+            </div>
+            <p class="muted small" id="tiktok-consent">By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>.</p>
+          </div>
+        </details>
+
+        <details class="group" data-for="instagram" open>
+          <summary>Instagram settings</summary>
+          <label class="check"><input type="checkbox" name="instagramStory"> Post as a Story instead (disappears after 24 hours, no caption)</label>
+          <p class="muted small">Photos of any shape are fitted to Instagram's allowed sizes automatically, without cropping.</p>
+        </details>
+
+        <label class="field">
+          <span>When</span>
+          <input name="when" type="datetime-local" required>
+        </label>
+
+        <p id="problems" class="problems" role="alert" hidden></p>
+        <div class="actions">
+          <button type="submit" class="primary" data-mode="schedule">Schedule</button>
+          <button type="submit" data-mode="now">Post now</button>
+        </div>
+      </form>
+    </section>
+
+    <div class="side">
+      <section class="card" aria-labelledby="accounts-h">
+        <h2 id="accounts-h">Accounts</h2>
+        <ul id="accounts" class="accounts"></ul>
+      </section>
+
+      <section class="card" aria-labelledby="queue-h">
+        <div class="queue-head">
+          <h2 id="queue-h">Posts</h2>
+          <div class="tabs" role="tablist">
+            <button role="tab" data-tab="upcoming" aria-selected="true">Upcoming</button>
+            <button role="tab" data-tab="done">Published</button>
+            <button role="tab" data-tab="problems">Problems</button>
+          </div>
+        </div>
+        <ul id="queue" class="queue"></ul>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="edit-dialog">
+    <form method="dialog" id="edit-form">
+      <h2>Edit post</h2>
+      <label class="field"><span>YouTube title</span><input name="title" maxlength="100"></label>
+      <label class="field"><span>Caption</span><textarea name="caption" rows="5"></textarea></label>
+      <label class="field"><span>When</span><input name="when" type="datetime-local" required></label>
+      <p class="problems" role="alert" hidden></p>
+      <div class="actions">
+        <button value="save" class="primary">Save</button>
+        <button value="cancel" formnovalidate>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
